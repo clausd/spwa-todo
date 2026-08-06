@@ -1,0 +1,8 @@
+Subject: How did today go?
+
+Hi {{username}}.
+
+You finished {{done_count}} of {{total_count}} today.
+
+Take a moment to reflect, then plan tomorrow:
+  {{tomorrow_url}}

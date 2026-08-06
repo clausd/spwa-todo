@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#faf8f4">
+    <title>Daily List</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <style>
+        :root {
+            --bg: #faf8f4;
+            --card: #ffffff;
+            --ink: #1a1a1a;
+            --muted: #7a7a7a;
+            --line: #ececec;
+            --accent: #216e39;
+            --accent-soft: #9be9a8;
+            --slot-empty: #ebedf0;
+            --slot-undone: #d6efd0;
+            --slot-done: #216e39;
+            --danger: #b23a3a;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+            background: var(--bg); color: var(--ink);
+            -webkit-font-smoothing: antialiased;
+            font-size: 16px; line-height: 1.4;
+        }
+        #app { max-width: 440px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+
+        /* header */
+        header.top {
+            padding: 24px 20px 12px; display: flex; align-items: baseline; justify-content: space-between;
+        }
+        header.top .date { font-size: 22px; font-weight: 600; }
+        header.top .sub { font-size: 13px; color: var(--muted); }
+        header.top button.icon {
+            background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; padding: 4px;
+        }
+
+        main { flex: 1; padding: 8px 16px 96px; }
+
+        /* todos */
+        .slot {
+            display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+            background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            margin-bottom: 8px; min-height: 52px;
+        }
+        .slot input.text {
+            border: none; outline: none; background: transparent; font: inherit; color: inherit;
+            flex: 1; padding: 4px 0;
+        }
+        .slot input.text::placeholder { color: var(--muted); }
+        .slot .check {
+            width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line);
+            display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+            background: var(--card); transition: background 120ms, border-color 120ms;
+        }
+        .slot .check.on { background: var(--slot-done); border-color: var(--slot-done); color: white; }
+        .slot .check.on::after { content: '✓'; font-size: 13px; font-weight: 700; }
+        .slot .del {
+            background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer;
+            width: 28px; text-align: center; opacity: 0.7;
+        }
+        .slot .del:hover { color: var(--danger); opacity: 1; }
+        .slot.empty { color: var(--muted); font-style: italic; cursor: text; border-style: dashed; }
+        .slot.done input.text { color: var(--muted); text-decoration: line-through; }
+
+        /* reflection */
+        .reflection {
+            margin-top: 24px; padding: 16px 14px 14px;
+            background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+        }
+        .reflection h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: 8px; font-weight: 600; }
+        .reflection textarea {
+            width: 100%; border: none; outline: none; background: transparent;
+            font: inherit; color: inherit; resize: vertical; min-height: 68px;
+        }
+        .reflection textarea::placeholder { color: var(--muted); }
+
+        /* log view */
+        .log-row {
+            display: grid; grid-template-columns: 92px 1fr; gap: 12px; align-items: center;
+            padding: 12px 14px; background: var(--card); border: 1px solid var(--line);
+            border-radius: 12px; margin-bottom: 6px; cursor: pointer;
+        }
+        .log-row.expanded { grid-template-columns: 1fr; }
+        .log-row .date { font-size: 14px; font-weight: 500; }
+        .log-row .date .weekday { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+        .log-row .cells { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+        .log-row .cells .cell {
+            aspect-ratio: 1; border-radius: 3px; background: var(--slot-empty);
+        }
+        .log-row .cells .cell.undone { background: var(--slot-undone); }
+        .log-row .cells .cell.done { background: var(--slot-done); }
+        .log-row .details { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+        .log-row .details .todo { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 14px; }
+        .log-row .details .todo .mark { color: var(--slot-done); font-weight: 700; }
+        .log-row .details .todo.undone .text { color: var(--muted); }
+        .log-row .details .todo.undone .mark { color: var(--muted); }
+        .log-row .details .reflect { margin-top: 10px; padding: 10px 12px; background: var(--bg); border-radius: 8px; font-size: 13px; color: var(--muted); font-style: italic; }
+        .log-summary { text-align: center; color: var(--muted); font-size: 13px; margin: 12px 0; }
+
+        /* footer nav */
+        nav.tabs {
+            position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line);
+            padding: 8px 20px calc(8px + env(safe-area-inset-bottom));
+            display: flex; justify-content: space-around; gap: 4px;
+        }
+        nav.tabs button {
+            flex: 1; background: none; border: none; padding: 10px 4px; cursor: pointer;
+            font: inherit; color: var(--muted); font-size: 13px; border-radius: 8px;
+        }
+        nav.tabs button.active { color: var(--ink); font-weight: 600; }
+        nav.tabs button:hover { background: var(--line); }
+
+        /* auth */
+        .auth { padding: 60px 24px; }
+        .auth h1 { font-size: 28px; margin-bottom: 4px; }
+        .auth .tag { color: var(--muted); font-size: 14px; margin-bottom: 32px; }
+        .auth .field { margin-bottom: 12px; }
+        .auth input {
+            width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
+            font: inherit; background: var(--card); color: inherit; outline: none;
+        }
+        .auth input:focus { border-color: var(--slot-done); }
+        .auth button.primary {
+            width: 100%; padding: 14px; border: none; border-radius: 8px;
+            background: var(--ink); color: white; font: inherit; font-weight: 600; cursor: pointer;
+        }
+        .auth button.link {
+            background: none; border: none; color: var(--muted); text-decoration: underline; cursor: pointer;
+            font: inherit; margin-top: 16px; padding: 4px;
+        }
+        .err { color: var(--danger); font-size: 13px; margin: 8px 0; }
+        .ok { color: var(--slot-done); font-size: 13px; margin: 8px 0; }
+
+        /* misc */
+        .empty-log { text-align: center; padding: 60px 20px; color: var(--muted); }
+        .empty-log h3 { color: var(--ink); font-weight: 600; margin-bottom: 6px; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- AUTH -->
+        <div v-if="!user" class="auth">
+            <h1>Daily List</h1>
+            <p class="tag">Five things, one day at a time.</p>
+
+            <div v-if="mode === 'login'">
+                <div class="field"><input v-model="form.username" placeholder="username" autocomplete="username"></div>
+                <div class="field"><input v-model="form.password" type="password" placeholder="password" autocomplete="current-password"></div>
+                <p v-if="error" class="err">{{ error }}</p>
+                <p v-if="notice" class="ok">{{ notice }}</p>
+                <button class="primary" @click="login" :disabled="busy">Log in</button>
+                <button class="link" @click="mode = 'register'">No account? Sign up</button>
+            </div>
+            <div v-else>
+                <div class="field"><input v-model="form.username" placeholder="username" autocomplete="username"></div>
+                <div class="field"><input v-model="form.email" type="email" placeholder="email" autocomplete="email"></div>
+                <div class="field"><input v-model="form.password" type="password" placeholder="password (min 8)" autocomplete="new-password"></div>
+                <p v-if="error" class="err">{{ error }}</p>
+                <p v-if="notice" class="ok">{{ notice }}</p>
+                <button class="primary" @click="register" :disabled="busy">Sign up</button>
+                <button class="link" @click="mode = 'login'">Have an account? Log in</button>
+            </div>
+        </div>
+
+        <!-- DAY VIEWS (today / tomorrow) -->
+        <template v-else-if="view === 'today' || view === 'tomorrow'">
+            <header class="top">
+                <div>
+                    <div class="date">{{ dayHeader }}</div>
+                    <div class="sub">{{ view === 'today' ? 'Today' : 'Tomorrow' }} · {{ user.timezone }}</div>
+                </div>
+                <button class="icon" @click="logout" title="log out">⏻</button>
+            </header>
+            <main>
+                <div v-for="i in 5" :key="'slot-' + i">
+                    <div v-if="slotFor(i)" class="slot" :class="{ done: !!slotFor(i).done }">
+                        <div class="check" :class="{ on: !!slotFor(i).done }" @click="toggle(slotFor(i))"></div>
+                        <input class="text" :value="slotFor(i).title"
+                               @blur="renameOnBlur(slotFor(i), $event.target.value)"
+                               @keyup.enter="$event.target.blur()">
+                        <button class="del" @click="remove(slotFor(i))" title="delete">×</button>
+                    </div>
+                    <div v-else class="slot empty" @click="startAdd(i)">
+                        <div class="check"></div>
+                        <input v-if="adding === i" class="text" v-model="draft" ref="draftInput"
+                               placeholder="what to do?"
+                               @blur="commitAdd" @keyup.enter="commitAdd" @keyup.esc="cancelAdd">
+                        <span v-else>+ add todo</span>
+                    </div>
+                </div>
+
+                <div v-if="view === 'today'" class="reflection">
+                    <h3>How did today go?</h3>
+                    <textarea v-model="reflectionDraft" @blur="saveReflection"
+                              placeholder="A note to your future self…"></textarea>
+                </div>
+            </main>
+        </template>
+
+        <!-- LOG VIEW -->
+        <template v-else-if="view === 'log'">
+            <header class="top">
+                <div>
+                    <div class="date">Log</div>
+                    <div class="sub">Past {{ log.length }} days</div>
+                </div>
+                <button class="icon" @click="loadHistory" title="refresh">↻</button>
+            </header>
+            <main>
+                <div v-if="error" class="empty-log">
+                    <h3>Could not load log</h3>
+                    <p class="err">{{ error }}</p>
+                </div>
+                <div v-else-if="log.length === 0" class="empty-log">
+                    <h3>Nothing here yet</h3>
+                    <p>Your past days will appear here.</p>
+                </div>
+                <div v-for="entry in log" :key="entry.id"
+                     class="log-row" :class="{ expanded: expanded === entry.id }"
+                     @click="toggleExpand(entry.id)">
+                    <template v-if="expanded !== entry.id">
+                        <div class="date">
+                            <span class="weekday">{{ weekdayFor(entry.list_date) }}</span>
+                            {{ monthDayFor(entry.list_date) }}
+                        </div>
+                        <div class="cells">
+                            <div v-for="pos in 5" :key="pos" class="cell"
+                                 :class="cellClass(entry, pos)"></div>
+                        </div>
+                    </template>
+                    <template v-else>
+                        <div class="date" style="display:flex; justify-content:space-between; align-items:baseline;">
+                            <span>{{ weekdayFor(entry.list_date) }} · {{ monthDayFor(entry.list_date) }}</span>
+                            <span style="font-size:13px;color:var(--muted);">tap to close</span>
+                        </div>
+                        <div class="details">
+                            <div v-if="entry.todos.length === 0" style="color: var(--muted); font-size: 14px;">
+                                (no todos)
+                            </div>
+                            <div v-for="t in [...entry.todos].sort((a,b) => (b.done - a.done) || (a.position - b.position))"
+                                 :key="t.id" class="todo" :class="{ undone: !t.done }">
+                                <span class="mark">{{ t.done ? '✓' : '·' }}</span>
+                                <span class="text">{{ t.title }}</span>
+                            </div>
+                            <div v-if="entry.reflection" class="reflect">{{ entry.reflection }}</div>
+                        </div>
+                    </template>
+                </div>
+                <p v-if="log.length >= 30" class="log-summary">Showing most recent 30 days.</p>
+            </main>
+        </template>
+
+        <!-- NAV -->
+        <nav v-if="user" class="tabs">
+            <button :class="{ active: view === 'today' }" @click="switchView('today')">Today</button>
+            <button :class="{ active: view === 'tomorrow' }" @click="switchView('tomorrow')">Tomorrow</button>
+            <button :class="{ active: view === 'log' }" @click="switchView('log')">Log</button>
+        </nav>
+    </div>
+
+    <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+        setup() {
+            // auth state
+            const mode = ref('login');
+            const form = ref({ username: '', password: '', email: '' });
+            const error = ref('');
+            const notice = ref('');
+            const busy = ref(false);
+            const user = ref(null);
+
+            // view state
+            const view = ref('today');
+            const day = ref(null);          // { id, list_date, reflection, todos: [...] }
+            const reflectionDraft = ref('');
+            const adding = ref(null);        // slot number currently being added (1..5)
+            const draft = ref('');
+            const draftInput = ref(null);
+
+            // log state
+            const log = ref([]);
+            const expanded = ref(null);
+
+            const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+            // --- api helper ---
+            const api = async (path, opts = {}) => {
+                const method = opts.method || (opts.body ? 'POST' : 'GET');
+                const headers = { ...(opts.headers || {}) };
+                const token = localStorage.getItem('spwa_token');
+                if (token) headers['Authorization'] = 'Bearer ' + token;
+                if (opts.body) headers['Content-Type'] = 'application/json';
+                const r = await fetch(path, {
+                    method, headers,
+                    body: opts.body ? JSON.stringify(opts.body) : null,
+                });
+                const data = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(data.error || 'request failed');
+                return data;
+            };
+
+            // --- auth flows ---
+            const login = async () => {
+                busy.value = true; error.value = ''; notice.value = '';
+                try {
+                    const r = await api('/login', { body: { username: form.value.username, password: form.value.password } });
+                    localStorage.setItem('spwa_token', r.token);
+                    await bootstrap();
+                } catch (e) { error.value = e.message; } finally { busy.value = false; }
+            };
+
+            const register = async () => {
+                busy.value = true; error.value = ''; notice.value = '';
+                try {
+                    const r = await api('/register', { body: form.value });
+                    notice.value = r.message || 'Account created.';
+                    mode.value = 'login';
+                } catch (e) { error.value = e.message; } finally { busy.value = false; }
+            };
+
+            const logout = async () => {
+                try { await api('/logout', { body: {} }); } catch {}
+                localStorage.removeItem('spwa_token');
+                user.value = null; day.value = null; log.value = [];
+                mode.value = 'login';
+            };
+
+            // --- bootstrap ---
+            const bootstrap = async () => {
+                try {
+                    const me = await api('/me');
+                    user.value = me;
+                    if (me.timezone !== browserTz) {
+                        try {
+                            const r = await api('/me/timezone', { body: { timezone: browserTz } });
+                            user.value = { ...user.value, timezone: r.timezone };
+                        } catch {}
+                    }
+                    await loadDay('today');
+                } catch (e) {
+                    localStorage.removeItem('spwa_token');
+                    user.value = null;
+                }
+            };
+
+            // --- day view ---
+            const loadDay = async (which) => {
+                const r = await api('/day/' + which);
+                day.value = r;
+                reflectionDraft.value = r.reflection || '';
+                view.value = which;
+                adding.value = null; draft.value = '';
+            };
+
+            const switchView = async (v) => {
+                if (v === 'log') { view.value = 'log'; await loadHistory(); return; }
+                await loadDay(v);
+            };
+
+            const dayHeader = computed(() => {
+                if (!day.value) return '';
+                const d = parseDate(day.value.list_date);
+                return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+            });
+
+            const slotFor = (pos) => {
+                if (!day.value) return null;
+                return day.value.todos.find(t => t.position === pos) || null;
+            };
+
+            const startAdd = (i) => {
+                adding.value = i;
+                draft.value = '';
+                nextTick(() => {
+                    if (draftInput.value && draftInput.value.focus) draftInput.value.focus();
+                    else if (Array.isArray(draftInput.value) && draftInput.value[0]) draftInput.value[0].focus();
+                });
+            };
+
+            const cancelAdd = () => { adding.value = null; draft.value = ''; };
+
+            const committing = ref(false);
+            const commitAdd = async () => {
+                if (committing.value) return;
+                committing.value = true;
+                const title = draft.value.trim();
+                adding.value = null; draft.value = '';
+                if (!title) { committing.value = false; return; }
+                try {
+                    await api('/day/' + view.value + '/todos', { body: { title } });
+                    await loadDay(view.value);
+                } catch (e) { error.value = e.message; }
+                committing.value = false;
+            };
+
+            const toggle = async (t) => {
+                try {
+                    await api('/day/' + view.value + '/todos/' + t.id, {
+                        method: 'PUT', body: { done: !t.done },
+                    });
+                    await loadDay(view.value);
+                } catch (e) { error.value = e.message; }
+            };
+
+            const remove = async (t) => {
+                try {
+                    await api('/day/' + view.value + '/todos/' + t.id, { method: 'DELETE' });
+                    await loadDay(view.value);
+                } catch (e) { error.value = e.message; }
+            };
+
+            const renameOnBlur = async (t, newTitle) => {
+                const title = (newTitle || '').trim();
+                if (!title || title === t.title) return;
+                try {
+                    await api('/day/' + view.value + '/todos/' + t.id, {
+                        method: 'PUT', body: { title },
+                    });
+                    await loadDay(view.value);
+                } catch (e) { error.value = e.message; }
+            };
+
+            const saveReflection = async () => {
+                try {
+                    await api('/day/' + view.value + '/reflection', {
+                        body: { reflection: reflectionDraft.value },
+                    });
+                } catch (e) { error.value = e.message; }
+            };
+
+            // --- log view ---
+            const loadHistory = async () => {
+                try {
+                    const r = await api('/history');
+                    log.value = r.data;
+                    expanded.value = null;
+                } catch (e) { error.value = e.message; }
+            };
+            const toggleExpand = (id) => { expanded.value = expanded.value === id ? null : id; };
+
+            const parseDate = (iso) => {
+                const [y, m, d] = iso.split('-').map(Number);
+                return new Date(y, m - 1, d);
+            };
+            const weekdayFor = (iso) => parseDate(iso).toLocaleDateString(undefined, { weekday: 'short' });
+            const monthDayFor = (iso) => parseDate(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+            const cellClass = (entry, pos) => {
+                const t = entry.todos.find(x => x.position === pos);
+                if (!t) return '';
+                return t.done ? 'done' : 'undone';
+            };
+
+            // --- mount ---
+            onMounted(async () => {
+                const params = new URLSearchParams(location.search);
+                if (params.get('verify')) {
+                    try {
+                        await api('/verify_email/' + params.get('verify'));
+                        notice.value = 'Email verified — log in.';
+                        window.history.replaceState({}, '', '/');
+                    } catch (e) { error.value = e.message; }
+                }
+                if (localStorage.getItem('spwa_token')) await bootstrap();
+            });
+
+            return {
+                mode, form, error, notice, busy, user,
+                view, day, dayHeader, slotFor,
+                adding, draft, draftInput, startAdd, commitAdd, cancelAdd,
+                toggle, remove, renameOnBlur,
+                reflectionDraft, saveReflection,
+                log, expanded, loadHistory, toggleExpand,
+                weekdayFor, monthDayFor, cellClass,
+                login, register, logout, switchView,
+            };
+        },
+    }).mount('#app');
+    </script>
+</body>
+</html>

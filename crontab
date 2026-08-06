@@ -1,0 +1,4 @@
+# spwa-todo scheduled tasks — timezone-aware
+# Runs every hour; the task inspects each user's tz to decide who to email.
+
+0 * * * *   send_hourly_prompts

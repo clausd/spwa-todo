@@ -1,0 +1,16 @@
+# spwa project config — safe to commit (contains no secrets)
+
+[app]
+name = "spwa-todo"
+package = "spwa_todo"
+display_name = "Today's List"
+domain = "today.classy.dk"
+
+[stacks]
+default = "do"
+
+[capabilities]
+identity = true
+db = true
+mail = true
+cron = true
