@@ -92,3 +92,7 @@ spwa configure <stack> identity
 spwa configure <stack> cron
 spwa deploy
 ```
+
+## License
+
+[MPL-2.0](LICENSE).

@@ -3,6 +3,7 @@ name = "spwa-todo"
 version = "0.1.0"
 description = "Reference todo app exercising all four spwa capabilities."
 requires-python = ">=3.11"
+license = { text = "MPL-2.0" }
 dependencies = [
     "spwa>=0.1.0",
 ]
