@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from spwa import db, identity
+from spwa import db, identity, pwa, tokens
 
 from spwa_todo.daily import router as daily_router
 
@@ -34,6 +34,9 @@ app.include_router(identity.router(
     require_verification=REQUIRE_VERIFICATION,
 ))
 app.include_router(daily_router(get_db, get_current_user))
+app.include_router(tokens.router(get_db, dialect))
+app.include_router(pwa.router(APP_DISPLAY_NAME, short_name="Today",
+                              theme_color="#faf8f4", background_color="#faf8f4"))
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

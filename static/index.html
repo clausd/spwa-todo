@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#faf8f4">
     <title>Daily List</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
     <style>
         :root {
@@ -137,6 +139,26 @@
         .err { color: var(--danger); font-size: 13px; margin: 8px 0; }
         .ok { color: var(--slot-done); font-size: 13px; margin: 8px 0; }
 
+        /* api tokens */
+        .api { padding: 0 20px 20px; }
+        .api p.hint { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+        .api .new { display: flex; gap: 8px; margin-bottom: 16px; }
+        .api .new input, .api .new select {
+            padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+            font: inherit; background: var(--card); color: inherit;
+        }
+        .api .new input { flex: 1; min-width: 0; }
+        .api .new button {
+            padding: 10px 14px; border: none; border-radius: 8px;
+            background: var(--ink); color: white; font: inherit; font-weight: 600; cursor: pointer;
+        }
+        .api .fresh { background: var(--card); border: 1px solid var(--accent-soft); border-radius: 8px; padding: 12px; font-size: 13px; margin-bottom: 16px; }
+        .api .fresh code { display: block; word-break: break-all; margin-top: 6px; font-size: 12px; }
+        .api .tok { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+                    background: var(--card); border-radius: 8px; padding: 12px 14px; margin-bottom: 8px; font-size: 14px; }
+        .api .tok .meta { color: var(--muted); font-size: 12px; }
+        .api .tok button { background: none; border: none; color: var(--danger); font: inherit; cursor: pointer; }
+
         /* misc */
         .empty-log { text-align: center; padding: 60px 20px; color: var(--muted); }
         .empty-log h3 { color: var(--ink); font-weight: 600; margin-bottom: 6px; }
@@ -256,11 +278,45 @@
             </main>
         </template>
 
+        <!-- API VIEW -->
+        <template v-else-if="view === 'api'">
+            <header class="top">
+                <div>
+                    <div class="date">API access</div>
+                    <div class="sub">Let an agent or script use your list</div>
+                </div>
+            </header>
+            <main class="api">
+                <p class="hint">Send a token as <code>Authorization: Bearer …</code>. Read-only tokens can look but not change anything.</p>
+                <div v-if="freshToken" class="fresh">
+                    Copy this now — it won't be shown again:
+                    <code>{{ freshToken }}</code>
+                </div>
+                <div class="new">
+                    <input v-model="tokenName" placeholder="name, e.g. claude" @keyup.enter="createToken">
+                    <select v-model="tokenScope">
+                        <option value="write">write</option>
+                        <option value="read">read</option>
+                    </select>
+                    <button @click="createToken" :disabled="!tokenName">Create</button>
+                </div>
+                <p v-if="error" class="err">{{ error }}</p>
+                <div v-for="t in apiTokens" :key="t.id" class="tok">
+                    <div>
+                        <div>{{ t.name }}</div>
+                        <div class="meta">{{ t.prefix }}… · {{ t.scope }} · {{ t.last_used_at ? 'used ' + t.last_used_at.slice(0, 10) : 'never used' }}</div>
+                    </div>
+                    <button @click="revokeToken(t)">Revoke</button>
+                </div>
+            </main>
+        </template>
+
         <!-- NAV -->
         <nav v-if="user" class="tabs">
             <button :class="{ active: view === 'today' }" @click="switchView('today')">Today</button>
             <button :class="{ active: view === 'tomorrow' }" @click="switchView('tomorrow')">Tomorrow</button>
             <button :class="{ active: view === 'log' }" @click="switchView('log')">Log</button>
+            <button :class="{ active: view === 'api' }" @click="switchView('api')">API</button>
         </nav>
     </div>
 
@@ -288,6 +344,12 @@
             // log state
             const log = ref([]);
             const expanded = ref(null);
+
+            // api token state
+            const apiTokens = ref([]);
+            const tokenName = ref('');
+            const tokenScope = ref('write');
+            const freshToken = ref('');
 
             const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
@@ -330,6 +392,7 @@
                 try { await api('/logout', { body: {} }); } catch {}
                 localStorage.removeItem('spwa_token');
                 user.value = null; day.value = null; log.value = [];
+                apiTokens.value = []; freshToken.value = '';
                 mode.value = 'login';
             };
 
@@ -362,6 +425,7 @@
 
             const switchView = async (v) => {
                 if (v === 'log') { view.value = 'log'; await loadHistory(); return; }
+                if (v === 'api') { view.value = 'api'; await loadTokens(); return; }
                 await loadDay(v);
             };
 
@@ -444,6 +508,27 @@
                     expanded.value = null;
                 } catch (e) { error.value = e.message; }
             };
+            const loadTokens = async () => {
+                error.value = '';
+                try { apiTokens.value = await api('/api-tokens'); }
+                catch (e) { error.value = e.message; }
+            };
+            const createToken = async () => {
+                if (!tokenName.value) return;
+                error.value = '';
+                try {
+                    const r = await api('/api-tokens', { body: { name: tokenName.value, scope: tokenScope.value } });
+                    freshToken.value = r.token;
+                    tokenName.value = '';
+                    await loadTokens();
+                } catch (e) { error.value = e.message; }
+            };
+            const revokeToken = async (t) => {
+                if (!confirm(`Revoke "${t.name}"? Anything using it stops working.`)) return;
+                try { await api('/api-tokens/' + t.id, { method: 'DELETE' }); await loadTokens(); }
+                catch (e) { error.value = e.message; }
+            };
+
             const toggleExpand = (id) => { expanded.value = expanded.value === id ? null : id; };
 
             const parseDate = (iso) => {
@@ -481,9 +566,13 @@
                 log, expanded, loadHistory, toggleExpand,
                 weekdayFor, monthDayFor, cellClass,
                 login, register, logout, switchView,
+                apiTokens, tokenName, tokenScope, freshToken, createToken, revokeToken,
             };
         },
     }).mount('#app');
+
+    // Makes the list installable. The worker caches nothing (see spwa.pwa).
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
     </script>
 </body>
 </html>

@@ -138,7 +138,7 @@ def test_all_frontend_api_paths_exist_on_backend(client):
     documented backend endpoint. This is the guard that would have caught the
     /log→404 regression at test time instead of in a user's browser."""
     html = (BASE_DIR / "static" / "index.html").read_text()
-    literals = set(re.findall(r"api\(['\"](/[a-zA-Z0-9_/{}]+)", html))
+    literals = set(re.findall(r"api\(['\"](/[a-zA-Z0-9_\-/{}]+)", html))
     assert literals, "no api('/...') calls found — did the frontend loader change?"
 
     schema = client.get("/openapi.json").json()
