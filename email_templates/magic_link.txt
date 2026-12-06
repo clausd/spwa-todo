@@ -1,0 +1,12 @@
+Subject: Your {{app_name}} sign-in link
+
+Hi,
+
+Click the link below to sign in to {{app_name}}:
+
+  {{magic_url}}
+
+This link expires in {{minutes}} minutes and can only be used once.
+Forgot your password? Sign in with this link, and you'll be asked to set a new one.
+
+If you didn't request it, ignore this email — nobody can sign in without it.

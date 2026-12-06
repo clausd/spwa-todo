@@ -155,12 +155,23 @@
             background: none; border: none; color: var(--muted); text-decoration: underline; cursor: pointer;
             font: inherit; margin-top: 16px; padding: 4px;
         }
+        .auth p.hint { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
         .err { color: var(--danger); font-size: 13px; margin: 8px 0; }
         .ok { color: var(--slot-done); font-size: 13px; margin: 8px 0; }
 
         /* api tokens */
         .api { padding: 0 20px 20px; }
         .api p.hint { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+        .api h3.section { font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted);
+                          font-weight: 600; margin: 8px 0 10px; }
+        .api .pw { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+        .api .pw input { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+                         font: inherit; background: var(--card); color: inherit; }
+        .api .pw button { padding: 10px 14px; border: none; border-radius: 8px; background: var(--ink);
+                          color: white; font: inherit; font-weight: 600; cursor: pointer; }
+        .api .pw button:disabled { opacity: 0.4; cursor: default; }
+        .api h3.section + p.hint, .api .pw + p { margin-top: 0; }
+        .api h3.section:not(:first-child) { margin-top: 28px; }
         .api .new { display: flex; gap: 8px; margin-bottom: 16px; }
         .api .new input, .api .new select {
             padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
@@ -196,7 +207,18 @@
                 <p v-if="error" class="err">{{ error }}</p>
                 <p v-if="notice" class="ok">{{ notice }}</p>
                 <button class="primary" @click="login" :disabled="busy">Log in</button>
-                <button class="link" @click="mode = 'register'">No account? Sign up</button>
+                <button class="link" @click="switchMode('magic')">Forgot your password? Email me a sign-in link</button>
+                <button class="link" @click="switchMode('register')">No account? Sign up</button>
+            </div>
+            <div v-else-if="mode === 'magic'">
+                <p class="hint">We'll email you a link that signs you in, no password needed.
+                    Once you're in, you can set a new password.</p>
+                <div class="field"><input v-model="form.email" type="email" placeholder="email" autocomplete="email"
+                                          @keyup.enter="requestMagic"></div>
+                <p v-if="error" class="err">{{ error }}</p>
+                <p v-if="notice" class="ok">{{ notice }}</p>
+                <button class="primary" @click="requestMagic" :disabled="busy || !form.email">Email me a link</button>
+                <button class="link" @click="switchMode('login')">Back to log in</button>
             </div>
             <div v-else>
                 <div class="field"><input v-model="form.username" placeholder="username" autocomplete="username"></div>
@@ -205,7 +227,7 @@
                 <p v-if="error" class="err">{{ error }}</p>
                 <p v-if="notice" class="ok">{{ notice }}</p>
                 <button class="primary" @click="register" :disabled="busy">Sign up</button>
-                <button class="link" @click="mode = 'login'">Have an account? Log in</button>
+                <button class="link" @click="switchMode('login')">Have an account? Log in</button>
             </div>
         </div>
 
@@ -309,15 +331,31 @@
             </main>
         </template>
 
-        <!-- API VIEW -->
-        <template v-else-if="view === 'api'">
+        <!-- ACCOUNT VIEW: password + API tokens -->
+        <template v-else-if="view === 'account'">
             <header class="top">
                 <div>
-                    <div class="date">API access</div>
-                    <div class="sub">Let an agent or script use your list</div>
+                    <div class="date">Account</div>
+                    <div class="sub">{{ user.username }} · {{ user.email }}</div>
                 </div>
+                <button class="icon" @click="logout" title="log out">⏻</button>
             </header>
             <main class="api">
+                <h3 class="section">Password</h3>
+                <p v-if="resetAllowed" class="hint">You signed in with an email link, so you can set a new
+                    password without the old one for the next few minutes.</p>
+                <div class="pw">
+                    <input v-if="!resetAllowed" v-model="pw.current" type="password"
+                           placeholder="current password" autocomplete="current-password">
+                    <input v-model="pw.next" type="password" placeholder="new password (min 8)"
+                           autocomplete="new-password" @keyup.enter="changePassword">
+                    <button @click="changePassword" :disabled="pw.next.length < 8 || (!resetAllowed && !pw.current)">
+                        Set password</button>
+                </div>
+                <p v-if="pwError" class="err">{{ pwError }}</p>
+                <p v-if="pwNotice" class="ok">{{ pwNotice }}</p>
+
+                <h3 class="section">API access</h3>
                 <p class="hint">Send a token as <code>Authorization: Bearer …</code>. Read-only tokens can look but not change anything.</p>
                 <div v-if="freshToken" class="fresh">
                     Copy this now — it won't be shown again:
@@ -347,7 +385,7 @@
             <button :class="{ active: view === 'today' }" @click="switchView('today')">Today</button>
             <button :class="{ active: view === 'tomorrow' }" @click="switchView('tomorrow')">Tomorrow</button>
             <button :class="{ active: view === 'log' }" @click="switchView('log')">Log</button>
-            <button :class="{ active: view === 'api' }" @click="switchView('api')">API</button>
+            <button :class="{ active: view === 'account' }" @click="switchView('account')">Account</button>
         </nav>
     </div>
 
@@ -373,6 +411,17 @@
             const draftInput = ref(null);
             const candidates = ref([]);
             const candidateDraft = ref('');
+
+            // password state. A magic-link sign-in may set a new password without the
+            // old one for 15 minutes (server side); the page offers it for 14.
+            const MAGIC_RESET_MS = 14 * 60 * 1000;
+            const pw = ref({ current: '', next: '' });
+            const pwError = ref('');
+            const pwNotice = ref('');
+            const magicAt = ref(Number(localStorage.getItem('spwa_magic_at')) || 0);
+            const now = ref(Date.now());
+            setInterval(() => { now.value = Date.now(); }, 30000);
+            const resetAllowed = computed(() => magicAt.value && now.value - magicAt.value < MAGIC_RESET_MS);
 
             // log state
             const log = ref([]);
@@ -412,6 +461,38 @@
                 } catch (e) { error.value = e.message; } finally { busy.value = false; }
             };
 
+            const switchMode = (m) => { mode.value = m; error.value = ''; notice.value = ''; };
+
+            const requestMagic = async () => {
+                busy.value = true; error.value = ''; notice.value = '';
+                try {
+                    const r = await api('/magic/request', { body: { email: form.value.email } });
+                    notice.value = r.message || 'Check your email for a sign-in link.';
+                } catch (e) { error.value = e.message; } finally { busy.value = false; }
+            };
+
+            const consumeMagic = async (token) => {
+                try {
+                    const r = await api('/magic/consume', { body: { token } });
+                    localStorage.setItem('spwa_token', r.token);
+                    localStorage.setItem('spwa_magic_at', String(Date.now()));
+                    magicAt.value = Date.now(); now.value = Date.now();
+                    return true;
+                } catch (e) { error.value = e.message; return false; }
+            };
+
+            const changePassword = async () => {
+                pwError.value = ''; pwNotice.value = '';
+                const body = { password: pw.value.next };
+                if (!resetAllowed.value) body.current_password = pw.value.current;
+                try {
+                    await api('/password', { body });
+                    pw.value = { current: '', next: '' };
+                    localStorage.removeItem('spwa_magic_at'); magicAt.value = 0;
+                    pwNotice.value = 'Password saved. Other devices have been signed out.';
+                } catch (e) { pwError.value = e.message; }
+            };
+
             const register = async () => {
                 busy.value = true; error.value = ''; notice.value = '';
                 try {
@@ -424,6 +505,7 @@
             const logout = async () => {
                 try { await api('/logout', { body: {} }); } catch {}
                 localStorage.removeItem('spwa_token');
+                localStorage.removeItem('spwa_magic_at'); magicAt.value = 0;
                 user.value = null; day.value = null; log.value = [];
                 apiTokens.value = []; freshToken.value = '';
                 mode.value = 'login';
@@ -459,7 +541,10 @@
 
             const switchView = async (v) => {
                 if (v === 'log') { view.value = 'log'; await loadHistory(); return; }
-                if (v === 'api') { view.value = 'api'; await loadTokens(); return; }
+                if (v === 'account') {
+                    view.value = 'account'; pwError.value = ''; pwNotice.value = '';
+                    await loadTokens(); return;
+                }
                 await loadDay(v);
             };
 
@@ -614,6 +699,17 @@
                         window.history.replaceState({}, '', '/');
                     } catch (e) { error.value = e.message; }
                 }
+                if (params.get('magic')) {
+                    // Sign-in link from the email: redeem it, then go straight to
+                    // Account so a forgotten password can be replaced right away.
+                    window.history.replaceState({}, '', '/');
+                    if (await consumeMagic(params.get('magic'))) {
+                        await bootstrap();
+                        if (user.value) await switchView('account');
+                        return;
+                    }
+                    mode.value = 'magic';
+                }
                 if (localStorage.getItem('spwa_token')) await bootstrap();
             });
 
@@ -626,7 +722,8 @@
                 reflectionDraft, saveReflection,
                 log, expanded, loadHistory, toggleExpand,
                 weekdayFor, monthDayFor, cellClass,
-                login, register, logout, switchView,
+                login, register, logout, switchView, switchMode, requestMagic,
+                pw, pwError, pwNotice, resetAllowed, changePassword,
                 apiTokens, tokenName, tokenScope, freshToken, createToken, revokeToken,
             };
         },

@@ -234,3 +234,24 @@ def test_agent_tools_and_candidates(client):
     assert "Subject: 2 waiting for tomorrow — how did today go?" in evening
     assert "You finished 1 of 5 today." in evening
     assert "  · overflow two\n  · by hand" in evening
+
+
+def test_forgotten_password_via_magic_link(client):
+    """Lost password: request an email link, sign in with it, set a new password."""
+    client.post("/register", json={"username": "forgetful", "email": "forgetful@test.local",
+                                   "password": "long-forgotten"})
+    r = client.post("/magic/request", json={"email": "forgetful@test.local"})
+    assert r.status_code == 202
+
+    mail = Path(client.mail_log).read_text()
+    assert "Subject: Your Today's List sign-in link" in mail
+    token = re.findall(r"https://smoke\.local/\?magic=(\w+)", mail)[-1]
+
+    r = client.post("/magic/consume", json={"token": token})
+    assert r.status_code == 200 and r.json()["via"] == "magic"
+    H = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert client.get("/me", headers=H).json()["username"] == "forgetful"
+
+    assert client.post("/password", json={"password": "remembered-now"}, headers=H).json() == {"ok": 1}
+    assert client.post("/login", json={"username": "forgetful",
+                                       "password": "remembered-now"}).status_code == 200

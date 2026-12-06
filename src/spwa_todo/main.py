@@ -15,6 +15,7 @@ from spwa_todo.daily import router as daily_router
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 STATIC_DIR = BASE_DIR / "static"
 EMAIL_TEMPLATE = BASE_DIR / "email_templates" / "verify_email.txt"
+MAGIC_TEMPLATE = BASE_DIR / "email_templates" / "magic_link.txt"
 
 
 engine, dialect = db.make_engine()
@@ -32,6 +33,9 @@ app.include_router(identity.router(
     app_name=APP_DISPLAY_NAME,
     app_url=APP_URL or "",
     email_template=EMAIL_TEMPLATE if EMAIL_TEMPLATE.exists() else None,
+    # Mounts /magic/request + /magic/consume: sign in by email, which is also
+    # how a forgotten password gets reset (then POST /password).
+    magic_template=MAGIC_TEMPLATE,
     require_verification=REQUIRE_VERIFICATION,
 ))
 app.include_router(daily_router(get_db, get_current_user))
