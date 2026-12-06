@@ -159,3 +159,78 @@ def test_all_frontend_api_paths_exist_on_backend(client):
         f"frontend calls api(...) with paths that don't match any backend endpoint: "
         f"{unmatched}\ndocumented: {sorted(documented)}"
     )
+
+
+def _rpc(client, token, method, params=None):
+    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+                    headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _tool(client, token, name, **arguments):
+    res = _rpc(client, token, "tools/call", {"name": name, "arguments": arguments})["result"]
+    assert res["isError"] is False, res
+    return res["structuredContent"]
+
+
+def test_agent_tools_and_candidates(client):
+    """The MCP tools an agent uses: list today, add (overflow → candidates), set done.
+    Then the candidates in the UI routes, and the count in the evening email."""
+    from datetime import datetime, timezone
+    from sqlalchemy import text
+    from spwa_todo import main, tasks
+
+    client.post("/register", json={"username": "agent", "email": "agent@test.local",
+                                   "password": "letsdothis"})
+    H = {"Authorization": f"Bearer {client.post('/login', json={'username': 'agent', 'password': 'letsdothis'}).json()['token']}"}
+    token = client.post("/api-tokens", json={"name": "claude"}, headers=H).json()["token"]
+    read_token = client.post("/api-tokens", json={"name": "peek", "scope": "read"}, headers=H).json()["token"]
+
+    tools = {t["name"] for t in _rpc(client, token, "tools/list")["result"]["tools"]}
+    assert tools == {"get_today", "list_candidates", "set_done", "add"}
+    assert {t["name"] for t in _rpc(client, read_token, "tools/list")["result"]["tools"]} == {
+        "get_today", "list_candidates"}
+
+    today = _tool(client, token, "get_today")
+    assert today["todos"] == [] and today["free_slots"] == 5 and today["candidates_waiting"] == 0
+
+    for i in range(5):
+        assert _tool(client, token, "add", title=f"job {i}")["added_to"] == "today"
+    over = _tool(client, token, "add", title="overflow one")
+    assert over["added_to"] == "candidates" and over["candidates_waiting"] == 1
+    _tool(client, token, "add", title="overflow two")
+
+    today = _tool(client, token, "get_today")
+    assert today["free_slots"] == 0 and today["candidates_waiting"] == 2
+    first = today["todos"][0]["id"]
+    assert _tool(client, token, "set_done", todo_id=first)["done"] is True
+    assert _tool(client, token, "set_done", todo_id=first, done=False)["done"] is False
+    _tool(client, token, "set_done", todo_id=first)
+    res = _rpc(client, token, "tools/call", {"name": "set_done", "arguments": {"todo_id": 999999}})
+    assert res["result"]["isError"] is True
+
+    assert [c["title"] for c in _tool(client, token, "list_candidates")["candidates"]] == [
+        "overflow one", "overflow two"]
+
+    # UI routes: today is full, so moving a candidate there is refused; tomorrow takes it.
+    cands = client.get("/candidates", headers=H).json()["data"]
+    assert client.post(f"/day/today/candidates/{cands[0]['id']}", headers=H).status_code == 409
+    r = client.post(f"/day/tomorrow/candidates/{cands[0]['id']}", headers=H)
+    assert r.status_code == 201 and r.json()["title"] == "overflow one"
+    assert client.post("/candidates", json={"title": "by hand"}, headers=H).status_code == 201
+    assert len(client.get("/candidates", headers=H).json()["data"]) == 2
+
+    # Evening email: due now, so the hourly task sends it with the count in the subject.
+    hour = datetime.now(timezone.utc).hour
+    with main.engine.begin() as c:
+        uid = c.execute(text("SELECT id FROM _auth WHERE username = 'agent'")).scalar()
+        c.execute(text("UPDATE _auth SET email_verified = 1 WHERE id = :u"), {"u": uid})  # only verified users get mail
+        c.execute(text("""INSERT INTO user_prefs (user_id, timezone, morning_hour, evening_hour)
+                          VALUES (:u, 'UTC', :m, :e)"""), {"u": uid, "m": (hour + 12) % 24, "e": hour})
+    tasks.send_hourly_prompts()
+    sent = Path(client.mail_log).read_text().split("=====")
+    evening = next(m for m in sent if "To:      agent@test.local" in m and "how did today go" in m)
+    assert "Subject: 2 waiting for tomorrow — how did today go?" in evening
+    assert "You finished 1 of 5 today." in evening
+    assert "  · overflow two\n  · by hand" in evening

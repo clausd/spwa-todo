@@ -7,6 +7,11 @@ Reference app that exercises all four spwa capabilities:
 - **mail** — verification email + morning/evening prompts via SMTP (`spwa.mail`).
 - **cron** — hourly `send_hourly_prompts` dispatches per-user (`spwa.cron`).
 
+Plus an MCP endpoint for agents at `/mcp` (`spwa.mcp`), auth with a personal API
+token from the API tab. Its tools live in `src/spwa_todo/agent.py`: `get_today`,
+`list_candidates`, `set_done`, and `add`, which fills today's list and puts the
+overflow into the candidates for tomorrow.
+
 Structure worth copying:
 
 - `src/spwa_todo/main.py` — how to wire identity + your app routes on one FastAPI instance.
@@ -22,7 +27,7 @@ All outbound email content lives in `email_templates/`. Each file is a plain-tex
 |---|---|---|
 | `verify_email.txt` | Registration | `app_name`, `username`, `verify_url` |
 | `morning.txt`      | Cron; user's `morning_hour` local time (default 7) | `app_name`, `username`, `date`, `todo_list`, `app_url` |
-| `evening.txt`      | Cron; user's `evening_hour` local time (default 20) | `app_name`, `username`, `done_count`, `total_count`, `app_url`, `tomorrow_url` |
+| `evening.txt`      | Cron; user's `evening_hour` local time (default 20) | `app_name`, `username`, `done_count`, `total_count`, `candidate_count`, `candidate_list`, `app_url`, `tomorrow_url` |
 
 Adding a new email: create `email_templates/foo.txt`, call `mail.send_template(to, EMAIL_DIR / "foo.txt", {...})` from wherever it should fire.
 

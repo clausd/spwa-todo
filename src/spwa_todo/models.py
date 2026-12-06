@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -31,6 +32,19 @@ def set_timezone(conn: Connection, user_id: int, tz: str) -> None:
         VALUES (:u, :tz)
         ON CONFLICT (user_id) DO UPDATE SET timezone = EXCLUDED.timezone, updated_at = CURRENT_TIMESTAMP
     """), {"u": user_id, "tz": tz})
+
+
+def today_in_tz(tz_name: str) -> date:
+    try:
+        tz = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        tz = ZoneInfo("UTC")
+    return datetime.now(tz).date()
+
+
+def today_for(conn: Connection, user_id: int) -> date:
+    """Today's date in the user's own timezone."""
+    return today_in_tz(get_prefs(conn, user_id)["timezone"])
 
 
 # ── daily list ───────────────────────────────────────────────────────────────
@@ -113,6 +127,18 @@ def delete_todo(conn: Connection, todo_id: int, list_id: int) -> bool:
     return result.rowcount > 0
 
 
+def set_done_for_user(conn: Connection, todo_id: int, user_id: int, done: bool) -> dict[str, Any] | None:
+    """Mark any of the user's todos done or not done, whichever day it is on."""
+    row = conn.execute(text("""
+        SELECT t.daily_list_id FROM daily_todos t
+        JOIN daily_lists l ON l.id = t.daily_list_id
+        WHERE t.id = :i AND l.user_id = :u
+    """), {"i": todo_id, "u": user_id}).mappings().first()
+    if not row:
+        return None
+    return update_todo(conn, todo_id, row["daily_list_id"], done=done)
+
+
 def set_reflection(conn: Connection, list_id: int, user_id: int, reflection: str) -> bool:
     result = conn.execute(text("""
         UPDATE daily_lists SET reflection = :r
@@ -139,6 +165,57 @@ def history(conn: Connection, user_id: int, *,
         d["todos"] = list_todos(conn, d["id"])
         out.append(d)
     return out
+
+
+# ── candidates (overflow from full days) ─────────────────────────────────────
+
+def list_candidates(conn: Connection, user_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(text("""
+        SELECT id, title, created_at FROM candidates
+        WHERE user_id = :u ORDER BY created_at, id
+    """), {"u": user_id}).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def count_candidates(conn: Connection, user_id: int) -> int:
+    return conn.execute(text("SELECT count(*) FROM candidates WHERE user_id = :u"),
+                        {"u": user_id}).scalar()
+
+
+def add_candidate(conn: Connection, user_id: int, title: str) -> dict[str, Any]:
+    row = conn.execute(text("""
+        INSERT INTO candidates (user_id, title) VALUES (:u, :t)
+        RETURNING id, title, created_at
+    """), {"u": user_id, "t": title.strip()}).mappings().first()
+    return dict(row)
+
+
+def delete_candidate(conn: Connection, candidate_id: int, user_id: int) -> bool:
+    result = conn.execute(text("DELETE FROM candidates WHERE id = :i AND user_id = :u"),
+                          {"i": candidate_id, "u": user_id})
+    return result.rowcount > 0
+
+
+def move_candidate(conn: Connection, candidate_id: int, user_id: int,
+                   list_id: int) -> dict[str, Any] | None:
+    """Move a candidate into a day's list. None if it isn't the user's;
+    ValueError (from add_todo) if the day is full, leaving the candidate in place."""
+    row = conn.execute(text("SELECT title FROM candidates WHERE id = :i AND user_id = :u"),
+                       {"i": candidate_id, "u": user_id}).mappings().first()
+    if not row:
+        return None
+    todo = add_todo(conn, list_id, row["title"])
+    delete_candidate(conn, candidate_id, user_id)
+    return todo
+
+
+def add_today_or_candidate(conn: Connection, user_id: int, title: str) -> tuple[str, dict[str, Any]]:
+    """Add to today's list if there's a free slot, otherwise to the candidates.
+    Returns ("today", todo) or ("candidates", candidate)."""
+    lst = get_or_create_list(conn, user_id, today_for(conn, user_id))
+    if len(list_todos(conn, lst["id"])) < MAX_TODOS_PER_DAY:
+        return "today", add_todo(conn, lst["id"], title)
+    return "candidates", add_candidate(conn, user_id, title)
 
 
 # ── cron support ─────────────────────────────────────────────────────────────

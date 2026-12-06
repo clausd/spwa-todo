@@ -1,8 +1,10 @@
-Subject: How did today go?
+Subject: {{candidate_count}} waiting for tomorrow — how did today go?
 
 Hi {{username}}.
 
 You finished {{done_count}} of {{total_count}} today.
+
+{{candidate_list}}
 
 Take a moment to reflect, then plan tomorrow:
   {{tomorrow_url}}

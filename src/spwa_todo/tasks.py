@@ -58,7 +58,7 @@ def send_hourly_prompts() -> None:
                 models.mark_morning_sent(conn, lst["id"])
 
             if local.hour == u.evening_hour and lst["evening_sent_at"] is None:
-                _send_evening(u, todos)
+                _send_evening(u, todos, models.list_candidates(conn, u.user_id))
                 models.mark_evening_sent(conn, lst["id"])
 
 
@@ -86,7 +86,14 @@ def _send_morning(u: models.UserTz, todos: list[dict], local_now: datetime) -> N
     )
 
 
-def _send_evening(u: models.UserTz, todos: list[dict]) -> None:
+def _render_candidates(candidates: list[dict]) -> str:
+    if not candidates:
+        return "No candidates waiting."
+    lines = "\n".join(f"  · {c['title']}" for c in candidates)
+    return f"Waiting as candidates for tomorrow:\n{lines}"
+
+
+def _send_evening(u: models.UserTz, todos: list[dict], candidates: list[dict]) -> None:
     done = sum(1 for t in todos if t["done"])
     total = len(todos)
     mail.send_template(
@@ -97,6 +104,8 @@ def _send_evening(u: models.UserTz, todos: list[dict]) -> None:
             "username": u.username,
             "done_count": done,
             "total_count": total,
+            "candidate_count": len(candidates),
+            "candidate_list": _render_candidates(candidates),
             "app_url": _app_url(),
             "tomorrow_url": f"{_app_url()}/#/tomorrow",
         },
