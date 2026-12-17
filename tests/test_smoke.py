@@ -220,6 +220,8 @@ def test_agent_tools_and_candidates(client):
     assert r.status_code == 201 and r.json()["title"] == "overflow one"
     assert client.post("/candidates", json={"title": "by hand"}, headers=H).status_code == 201
     assert len(client.get("/candidates", headers=H).json()["data"]) == 2
+    later = _tool(client, token, "add", title="later one", later=True)
+    assert later["added_to"] == "candidates" and later["candidates_waiting"] == 3
 
     # Evening email: due now, so the hourly task sends it with the count in the subject.
     hour = datetime.now(timezone.utc).hour
@@ -231,9 +233,25 @@ def test_agent_tools_and_candidates(client):
     tasks.send_hourly_prompts()
     sent = Path(client.mail_log).read_text().split("=====")
     evening = next(m for m in sent if "To:      agent@test.local" in m and "how did today go" in m)
-    assert "Subject: 2 waiting for tomorrow — how did today go?" in evening
+    assert "Subject: 3 waiting for tomorrow — how did today go?" in evening
     assert "You finished 1 of 5 today." in evening
-    assert "  · overflow two\n  · by hand" in evening
+    assert "  · overflow two\n  · by hand\n  · later one" in evening
+
+    # Right after it, the candidates settle into tomorrow, oldest first, while there's room.
+    tomorrow = client.get("/day/tomorrow", headers=H).json()
+    assert [t["title"] for t in tomorrow["todos"]] == ["overflow one", "overflow two", "by hand", "later one"]
+    assert client.get("/candidates", headers=H).json()["data"] == []
+
+    # The email closed today: still checkable, but new todos go onto tomorrow, then to the pile when full.
+    assert client.get("/day/today", headers=H).json()["evening_sent_at"] is not None
+    assert _tool(client, token, "set_done", todo_id=first, done=False)["done"] is False
+    with main.engine.begin() as c:  # a free slot today, to show it stays shut
+        c.execute(text("DELETE FROM daily_todos WHERE id = :i"), {"i": first})
+    r = client.post("/day/today/todos", json={"title": "too late"}, headers=H)
+    assert r.status_code == 409 and "closed" in r.json()["error"]
+    after = _tool(client, token, "add", title="after hours")
+    assert after["added_to"] == "tomorrow" and after["todo"]["title"] == "after hours"
+    assert _tool(client, token, "add", title="no room", later=True)["added_to"] == "candidates"
 
 
 def test_forgotten_password_via_magic_link(client):

@@ -3,6 +3,8 @@
 Cron runs `send_hourly_prompts` every hour. It walks all verified users,
 inspects their timezone + morning/evening hours, and sends whichever emails
 are due for that user's local hour (and haven't been sent yet today).
+After the evening email, the candidates settle into tomorrow's list where
+there's room.
 
 All email content lives under `email_templates/*.txt` — see the app README
 for the variable reference and the local-dev testing loop.
@@ -10,7 +12,7 @@ for the variable reference and the local-dev testing loop.
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -60,6 +62,7 @@ def send_hourly_prompts() -> None:
             if local.hour == u.evening_hour and lst["evening_sent_at"] is None:
                 _send_evening(u, todos, models.list_candidates(conn, u.user_id))
                 models.mark_evening_sent(conn, lst["id"])
+                models.settle_candidates(conn, u.user_id, today + timedelta(days=1))
 
 
 def _render_todo_list(todos: list[dict]) -> str:

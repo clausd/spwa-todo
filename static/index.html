@@ -68,6 +68,9 @@
         }
         .slot .del:hover { color: var(--danger); opacity: 1; }
         .slot.empty { color: var(--muted); font-style: italic; cursor: text; border-style: dashed; }
+        .slot.empty.closed { cursor: default; opacity: 0.5; }
+        .closed-note { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+        .closed-note button.link { background: none; border: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
         .slot.done input.text { color: var(--muted); text-decoration: line-through; }
 
         /* reflection */
@@ -249,6 +252,7 @@
                                @keyup.enter="$event.target.blur()">
                         <button class="del" @click="remove(slotFor(i))" title="delete">×</button>
                     </div>
+                    <div v-else-if="dayClosed" class="slot empty closed"><div class="check"></div></div>
                     <div v-else class="slot empty" @click="startAdd(i)">
                         <div class="check"></div>
                         <input v-if="adding === i" class="text" v-model="draft" ref="draftInput"
@@ -258,12 +262,16 @@
                     </div>
                 </div>
 
+                <p v-if="dayClosed" class="closed-note">
+                    Today is closed. <button class="link" @click="switchView('tomorrow')">Add for tomorrow</button>
+                </p>
+
                 <div class="candidates">
                     <h3>Candidates for tomorrow · {{ candidates.length }}</h3>
                     <div v-for="c in candidates" :key="'cand-' + c.id" class="cand">
                         <span class="title">{{ c.title }}</span>
-                        <button class="take" @click="takeCandidate(c)" :disabled="dayFull"
-                                :title="dayFull ? 'this day is full' : 'move into this day'">+ {{ view }}</button>
+                        <button class="take" @click="takeCandidate(c)" :disabled="dayFull || dayClosed"
+                                :title="dayClosed ? 'this day is closed' : dayFull ? 'this day is full' : 'move into this day'">+ {{ view }}</button>
                         <button class="del" @click="removeCandidate(c)" title="delete">×</button>
                     </div>
                     <input class="text" v-model="candidateDraft" placeholder="+ add a candidate"
@@ -560,6 +568,7 @@
             };
 
             const dayFull = computed(() => !!day.value && day.value.todos.length >= 5);
+            const dayClosed = computed(() => !!day.value && !!day.value.evening_sent_at);
 
             const takeCandidate = async (c) => {
                 try {
@@ -718,7 +727,7 @@
                 view, day, dayHeader, slotFor,
                 adding, draft, draftInput, startAdd, commitAdd, cancelAdd,
                 toggle, remove, renameOnBlur,
-                candidates, candidateDraft, dayFull, takeCandidate, removeCandidate, addCandidate,
+                candidates, candidateDraft, dayFull, dayClosed, takeCandidate, removeCandidate, addCandidate,
                 reflectionDraft, saveReflection,
                 log, expanded, loadHistory, toggleExpand,
                 weekdayFor, monthDayFor, cellClass,

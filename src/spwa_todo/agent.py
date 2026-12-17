@@ -1,7 +1,10 @@
 """Today's List: the user's todo list for today, at most 5 items.
 
 When today is full, new items go to the candidates: a pile waiting to be
-planned into tomorrow. The user sees how many are waiting in the evening email.
+planned into tomorrow. Anything can go there on purpose too (add with later).
+The user sees how many are waiting in the evening email; right after it, the
+oldest settle into tomorrow's list while it has room. The evening email also
+closes today: todos can still be checked done, but new ones go to tomorrow.
 Dates are in the user's own timezone.
 """
 from __future__ import annotations
@@ -47,14 +50,16 @@ def set_done(db, user, todo_id: int, done: bool = True) -> dict:
 
 
 @mcp.tool(scope="write")
-def add(db, user, title: str) -> dict:
+def add(db, user, title: str, later: bool = False) -> dict:
     """Add something to do. It goes on today's list if there is a free slot;
-    otherwise it becomes a candidate for tomorrow. The result says which."""
+    otherwise it becomes a candidate for tomorrow. later=true skips today.
+    After the evening email today is closed: it goes onto tomorrow's list if
+    there is room. The result says which."""
     title = title.strip()
     if not title:
         raise mcp.ToolError("The title is empty")
-    where, item = models.add_today_or_candidate(db, user["id"], title)
-    if where == "today":
-        return {"added_to": "today", "todo": _todo(item)}
+    where, item = models.add_for_user(db, user["id"], title, later)
+    if where in ("today", "tomorrow"):
+        return {"added_to": where, "todo": _todo(item)}
     return {"added_to": "candidates", "candidate": {"id": item["id"], "title": item["title"]},
             "candidates_waiting": models.count_candidates(db, user["id"])}

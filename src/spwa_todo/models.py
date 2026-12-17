@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -82,6 +82,10 @@ def list_todos(conn: Connection, list_id: int) -> list[dict[str, Any]]:
 
 
 def add_todo(conn: Connection, list_id: int, title: str) -> dict[str, Any]:
+    closed = conn.execute(text("SELECT evening_sent_at FROM daily_lists WHERE id = :l"),
+                          {"l": list_id}).scalar()
+    if closed is not None:
+        raise ValueError("this day is closed: add it for tomorrow")
     used = [t["position"] for t in list_todos(conn, list_id)]
     if len(used) >= MAX_TODOS_PER_DAY:
         raise ValueError(f"max {MAX_TODOS_PER_DAY} todos per day")
@@ -209,13 +213,27 @@ def move_candidate(conn: Connection, candidate_id: int, user_id: int,
     return todo
 
 
-def add_today_or_candidate(conn: Connection, user_id: int, title: str) -> tuple[str, dict[str, Any]]:
+def add_for_user(conn: Connection, user_id: int, title: str, later: bool = False) -> tuple[str, dict[str, Any]]:
     """Add to today's list if there's a free slot, otherwise to the candidates.
-    Returns ("today", todo) or ("candidates", candidate)."""
-    lst = get_or_create_list(conn, user_id, today_for(conn, user_id))
-    if len(list_todos(conn, lst["id"])) < MAX_TODOS_PER_DAY:
+    later skips today. Once the evening email has closed today, it's tomorrow's
+    turn: onto its list if there's room. Returns ("today" | "tomorrow", todo)
+    or ("candidates", candidate)."""
+    today = today_for(conn, user_id)
+    lst = get_or_create_list(conn, user_id, today)
+    if lst["evening_sent_at"] is not None:
+        lst = get_or_create_list(conn, user_id, today + timedelta(days=1))
+        if len(list_todos(conn, lst["id"])) < MAX_TODOS_PER_DAY:
+            return "tomorrow", add_todo(conn, lst["id"], title)
+    elif not later and len(list_todos(conn, lst["id"])) < MAX_TODOS_PER_DAY:
         return "today", add_todo(conn, lst["id"], title)
     return "candidates", add_candidate(conn, user_id, title)
+
+
+def settle_candidates(conn: Connection, user_id: int, d: date) -> list[dict[str, Any]]:
+    """Move candidates, oldest first, into d's list while it has room. Returns the new todos."""
+    lst = get_or_create_list(conn, user_id, d)
+    free = MAX_TODOS_PER_DAY - len(list_todos(conn, lst["id"]))
+    return [move_candidate(conn, c["id"], user_id, lst["id"]) for c in list_candidates(conn, user_id)[:max(free, 0)]]
 
 
 # ── cron support ─────────────────────────────────────────────────────────────
